@@ -1,0 +1,76 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mcp-knowledge-server"
+version = "0.1.0"
+description = "Security-first Model Context Protocol server exposing a company knowledge base and a read-only SQL analytics database to AI clients."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = [
+    "mcp>=2.4,<3",
+    "anthropic>=2.20",
+    "pydantic>=2.12",
+    "pydantic-settings>=2.6",
+    "pyjwt[crypto]>=2.10",
+    "sqlglot>=30.0",
+    "jsonschema>=4.20",
+    "prometheus-client>=0.21",
+    "structlog>=24.4",
+    "uvicorn>=0.32",
+    "starlette>=0.48",
+    "httpx2>=2.10",
+]
+
+[project.optional-dependencies]
+otel = [
+    "opentelemetry-sdk>=1.28",
+    "opentelemetry-exporter-otlp>=1.28",
+]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
+
+[project.scripts]
+mcp-knowledge-server = "app.main:main"
+mcpks-devtoken = "app.devtoken:main"
+mcpks-agent = "client.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app", "client"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning:websockets.*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM", "S"]
+ignore = ["S101"]  # asserts are fine in tests
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106"]  # test fixtures use fake secrets
+"evals/*" = ["S"]
+"client/llm.py" = ["S608"]  # FakeLLM builds SQL from fixed templates, never from input text
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_return_any = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+no_implicit_optional = true
+check_untyped_defs = true
+strict_equality = true

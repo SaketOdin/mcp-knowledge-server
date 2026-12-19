@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+.env
+.coverage
+htmlcov/
+# generated sample databases (rebuilt by `make seed` or at server start)
+data/sql/
+*.db
+*.tmp
+audit*.log
+eval-report.json

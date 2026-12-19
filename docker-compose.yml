@@ -1,0 +1,28 @@
+# Local stack: MCP server (Streamable HTTP) + Jaeger (traces) + Prometheus (metrics).
+#   docker compose up --build
+#   TOKEN=$(docker compose exec mcp mcpks-devtoken --tenant acme)
+services:
+  mcp:
+    build: .
+    image: ghcr.io/saketodin/mcp-knowledge-server:dev
+    environment:
+      MCPKS_ENV: dev                      # dev so the HS256 dev verifier is allowed locally
+      MCPKS_AUTH_MODE: ${MCPKS_AUTH_MODE:-hs256}
+      MCPKS_PUBLIC_URL: http://localhost:8000/mcp
+      MCPKS_JWKS_URL: ${MCPKS_JWKS_URL:-}
+      MCPKS_OTEL_ENABLED: "true"
+      MCPKS_OTEL_ENDPOINT: http://jaeger:4317
+    ports: ["8000:8000"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    ports: ["16686:16686"]
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    volumes: ["./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]

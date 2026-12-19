@@ -1,0 +1,91 @@
+# Kubernetes manifests. The server is stateless (stateless Streamable HTTP, per-tenant SQLite
+# baked read-only into the image), so any replica can serve any request: no sticky sessions.
+apiVersion: v1
+kind: Namespace
+metadata: { name: mcp }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: mcpks-config, namespace: mcp }
+data:
+  MCPKS_ENV: prod
+  MCPKS_AUTH_MODE: jwks
+  MCPKS_PUBLIC_URL: https://mcp.example.com/mcp
+  MCPKS_JWT_ISSUER: https://login.example.com/
+  MCPKS_JWKS_URL: https://login.example.com/.well-known/jwks.json
+  MCPKS_TENANTS: acme,globex
+  MCPKS_RATE_LIMIT_PER_MINUTE: "60"
+  MCPKS_LOG_JSON: "true"
+  MCPKS_OTEL_ENABLED: "true"
+  MCPKS_OTEL_ENDPOINT: http://otel-collector.observability:4317
+---
+# No secrets are needed in jwks mode (public keys come from the IdP). Anything sensitive
+# (e.g. MCPKS_VOYAGE_API_KEY) belongs in a Secret synced from a secrets manager.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: mcp-knowledge-server, namespace: mcp }
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: mcp-knowledge-server } }
+  template:
+    metadata:
+      labels: { app: mcp-knowledge-server }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "8000" }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: server
+          image: ghcr.io/saketodin/mcp-knowledge-server:latest
+          args: ["--transport", "http"]
+          ports: [{ containerPort: 8000 }]
+          envFrom: [{ configMapRef: { name: mcpks-config } }]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          readinessProbe: { httpGet: { path: /readyz, port: 8000 }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: 8000 }, periodSeconds: 10 }
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: mcp-knowledge-server, namespace: mcp }
+spec:
+  selector: { app: mcp-knowledge-server }
+  ports: [{ port: 80, targetPort: 8000 }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: mcp-knowledge-server, namespace: mcp }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: mcp-knowledge-server }
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 65 } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: mcp-knowledge-server, namespace: mcp }
+spec:
+  minAvailable: 2
+  selector: { matchLabels: { app: mcp-knowledge-server } }
+---
+# Only the ingress controller and Prometheus may reach the pods (/metrics is unauthenticated).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mcp-knowledge-server, namespace: mcp }
+spec:
+  podSelector: { matchLabels: { app: mcp-knowledge-server } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+      ports: [{ port: 8000 }]
