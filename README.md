@@ -219,6 +219,17 @@ Kubernetes · GitHub Actions.
 tests and documentation; the design decisions, threat model and trade-offs are documented in
 `docs/` and I can walk through any of them.
 
+## Run in a dev container
+
+Needs Docker Desktop and VS Code with the **Dev Containers** extension (or the `devcontainer` CLI).
+Open the repo and choose **Reopen in Container**. It installs the dependencies, so the commands below work as-is:
+
+```bash
+pytest -q
+```
+
+Ports forwarded to your machine: 8000. The same setup is built and tested in CI (`.github/workflows/devcontainer.yml`).
+
 ## License
 
 MIT - see [LICENSE](LICENSE).
