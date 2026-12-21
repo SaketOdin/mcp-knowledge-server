@@ -215,7 +215,7 @@ Python 3.12+ · official MCP Python SDK (`mcp` 2.x) · Anthropic Claude API (`cl
 PyJWT · sqlglot · SQLite · Starlette/uvicorn · structlog · Prometheus · OpenTelemetry · Docker ·
 Kubernetes · GitHub Actions.
 
-Designed and directed by Saket Gupta; code largely written with Claude (AI pair-programmer). The design decisions, threat model and trade-offs are documented in `docs/`.
+The design decisions, threat model and trade-offs are documented in `docs/`.
 
 ## Run in a dev container
 
