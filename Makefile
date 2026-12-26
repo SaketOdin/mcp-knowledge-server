@@ -1,4 +1,4 @@
-.PHONY: install lint format test eval seed run-stdio run-http token up down docker
+.PHONY: install lint format test eval eval-search seed run-stdio run-http token up down docker
 
 install:
 	pip install -e ".[dev,otel]"
@@ -14,6 +14,9 @@ test:
 
 eval:
 	python -m evals.run_eval
+
+eval-search:
+	python -m evals.search_eval --compare
 
 seed:
 	python -m app.sql.seed --dir data/sql

@@ -120,6 +120,25 @@ detection. (It did catch a real bug during development: "minimum password length
 it meaningful as a quality measure I'd grow it from real user questions, have someone else
 label it, and run it with the real model.
 
+## Documents
+
+**Q: Why can't the model upload documents? It would be a nice tool.** (`app/document_routes.py`)
+The model reads untrusted text. With a write tool, one injected instruction could plant a document
+that every later question retrieves, so the attack would persist. Changing documents is a normal
+HTTP route with its own scope, and that scope is not advertised to MCP clients.
+
+**Q: How do three replicas stay in step without a database?** (`app/knowledge/library.py`)
+They share a folder. Each compares file times and sizes every few seconds and re-reads only what
+changed. The delay is the cost; if it mattered I'd move the index to Postgres with pgvector.
+
+**Q: What if an update fails half-way?**
+Parsing and embedding happen first, then one rename on disk and one swap in memory. Until then the
+old version answers.
+
+**Q: Why did you add real embeddings?**
+I measured it. On 20 questions that avoid the documents' own words, the right passage was in the
+top 3 for 40% with hashing and 80% with a small local model plus a reranker.
+
 ## System design
 
 **Q: How would you scale this to many tenants and millions of documents?**

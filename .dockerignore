@@ -5,6 +5,7 @@
 .mypy_cache
 .ruff_cache
 data/sql
+data/cache
 .env
 tests
 evals

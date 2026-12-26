@@ -22,6 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.container import Container
+from app.document_routes import add_document_routes
 from app.domain import DomainError, NotFound, Principal, QueryTimeout, SqlRejected
 from app.middleware import GuardMiddleware, PrincipalResolver, current_principal, current_record
 from app.observability import SQL_REJECTED
@@ -94,6 +95,8 @@ def build_mcp_server(container: Container, *, http_auth: bool) -> MCPServer[Any]
             issuer_url=s.jwt_issuer,  # type: ignore[arg-type]  # pydantic coerces str -> AnyHttpUrl
             resource_server_url=s.public_url,  # type: ignore[arg-type]
             required_scopes=s.required_scope_list(),
+            # kb:write is deliberately not advertised: MCP clients request what they see here, and
+            # an AI client should not hold a token that can change documents.
             scopes_supported=[SCOPE_KB, SCOPE_SQL],
             validate_token_resource=True,
         )
@@ -138,9 +141,11 @@ def build_mcp_server(container: Container, *, http_auth: bool) -> MCPServer[Any]
         doc_id: Annotated[
             str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,127}$", description="Id from search_docs.")
         ],
+        offset: Annotated[int, Field(ge=0, description="Start here; for long documents.")] = 0,
     ) -> CallToolResult:
-        """Return the full markdown text of one knowledge-base document by its doc_id."""
-        return await _run(lambda p: svc.get_document(p, doc_id))
+        """Return the text of one knowledge-base document by its doc_id. Long documents come in
+        parts: call again with the offset given at the end of the result."""
+        return await _run(lambda p: svc.get_document(p, doc_id, offset))
 
     @mcp.tool(title="Run read-only SQL", annotations=_READ_ONLY, structured_output=False)
     async def run_sql(
@@ -224,5 +229,8 @@ def build_mcp_server(container: Container, *, http_auth: bool) -> MCPServer[Any]
     @mcp.custom_route("/metrics", methods=["GET"])
     async def metrics(_: Request) -> Response:
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+    if http_auth:  # without tokens there is nobody to authorize: use `mcpks-docs` instead
+        add_document_routes(mcp, container)
 
     return mcp

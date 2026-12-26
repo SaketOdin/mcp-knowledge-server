@@ -19,6 +19,12 @@ class Embedder(Protocol):
     async def embed_query(self, text: str) -> list[float]: ...
 
 
+class Reranker(Protocol):
+    async def score(self, query: str, texts: list[str]) -> list[float]:
+        """One relevance score per text; higher is better."""
+        ...
+
+
 class KnowledgeIndex(Protocol):
     """Tenant-partitioned document store + search index."""
 

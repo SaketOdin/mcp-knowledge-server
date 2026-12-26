@@ -20,6 +20,8 @@ redaction - with tests and an eval gate in CI.
 | Area | What's implemented |
 |---|---|
 | **MCP surface** | Tools `search_docs`, `get_document`, `run_sql`, `describe_schema`; resources `kb://index` and `kb://docs/{doc_id}`; prompts `answer_with_citations`, `sql_analyst`. Built on the official Python SDK (`mcp` 2.x `MCPServer`) |
+| **Documents** | PDF, Word, Excel, PowerPoint, HTML, CSV, JSON, Markdown and text. Upload, replace, list and delete over HTTP or with `mcpks-docs`, or change the folder: a running server notices. Citations name the page, sheet, slide or section |
+| **Search** | Keyword + embedding search with an optional reranker. Embeddings: offline hashing, a small local model, or Voyage |
 | **Transports** | stdio (local, e.g. Claude Desktop) and Streamable HTTP (stateless + JSON responses, so any replica serves any request) |
 | **AuthN / AuthZ** | OAuth 2.1 resource-server model from the MCP spec: JWT bearer tokens verified via JWKS (RS256/ES256) or a dev-only HS256 key; `iss`/`aud`/`exp` checks, audience bound to this server (RFC 8707), RFC 9728 protected-resource metadata, per-tool scopes (`kb:read`, `sql:read`) |
 | **Tenant isolation** | Tenant comes from the token, never from tool arguments. Separate search index per tenant, separate SQLite file per tenant, "not found" responses that don't reveal other tenants' ids |
@@ -29,7 +31,7 @@ redaction - with tests and an eval gate in CI.
 | **Injection hygiene** | Tool output wrapped in escaped `<untrusted_content>` elements with provenance, a fixed "data, not instructions" notice, and heuristic flagging (logged, metered, never silently dropped) |
 | **Secrets** | Redaction processor on every log line and audit event (bearer tokens, JWTs, API keys, private keys, `password=`...); prod refuses dev auth modes at startup |
 | **Observability** | structlog JSON logs (stderr, so stdio stays clean), Prometheus metrics, OpenTelemetry spans (the SDK emits them; `MCPKS_OTEL_ENABLED` ships them over OTLP) |
-| **Quality** | 124 tests (SQL-guard bypass corpus, auth, rate limiting, in-process MCP end-to-end, real HTTP auth stack, agent loop) and an eval gate that runs without an API key |
+| **Quality** | 161 tests (SQL-guard bypass corpus, auth, rate limiting, in-process MCP end-to-end, real HTTP auth stack, agent loop) and an eval gate that runs without an API key |
 
 ## Architecture
 
@@ -61,7 +63,7 @@ decisions: [docs/adr](docs/adr) · interview prep: [docs/INTERVIEW_GUIDE.md](doc
 ```bash
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-pytest -q                     # 124 tests, ~10 s
+pytest -q                     # 161 tests, ~20 s
 python -m evals.run_eval      # eval gate with a deterministic fake LLM (no API key)
 
 # Ask a question through the real stdio transport, offline:
@@ -87,6 +89,30 @@ curl localhost:8000/metrics
 `MCPKS_ENV=prod` or `MCPKS_AUTH_MODE` is not `hs256`. In production set
 `MCPKS_AUTH_MODE=jwks` and point `MCPKS_JWKS_URL`/`MCPKS_JWT_ISSUER` at your identity provider.
 
+### Add your own documents
+
+Documents live in `data/kb/<tenant>/`. Each file is one document; replacing it replaces the
+document. There are three ways to change them, and none needs a restart:
+
+```bash
+# 1. Over HTTP, with a token that has the separate kb:write scope
+TOKEN=$(mcpks-devtoken --tenant acme --scopes "kb:read kb:write")
+curl -T handbook.pdf -H "Authorization: Bearer $TOKEN" localhost:8000/v1/documents/handbook.pdf
+curl -H "Authorization: Bearer $TOKEN" localhost:8000/v1/documents
+curl -X DELETE -H "Authorization: Bearer $TOKEN" localhost:8000/v1/documents/handbook-pdf
+
+# 2. From the command line, without a server
+mcpks-docs --tenant acme add handbook.pdf policies/*.docx
+
+# 3. Copy or sync files into the folder; the server looks every MCPKS_KB_REFRESH_SECONDS (30)
+```
+
+An upload is read and embedded before anything is replaced, so a damaged file or a failing
+embedding service leaves the old version in place. The list shows files that could not be read.
+
+**The AI client can't upload or delete.** The MCP tools stay read-only, and `kb:write` is not
+advertised to MCP clients: a model that reads untrusted text should not also be able to plant it.
+
 ### Docker
 
 ```bash
@@ -94,7 +120,9 @@ docker compose up --build     # server + Jaeger (http://localhost:16686) + Prome
 ```
 
 The image (`ghcr.io/saketodin/mcp-knowledge-server`) is multi-stage, runs as a non-root user and
-works with a read-only root filesystem; the sample databases are baked in at build time.
+works with a read-only root filesystem; the sample databases are baked in at build time. Compose
+keeps the documents in a volume and turns on the local embedding and reranking models, which are
+downloaded on first start (`MCPKS_EMBEDDING_PROVIDER=hashing MCPKS_RERANKER=none` to skip that).
 
 ## Connect it to Claude
 
@@ -145,19 +173,21 @@ claude mcp add --transport http company-kb http://localhost:8000/mcp \
 | Over-privileged clients | Per-capability scopes (`kb:read`, `sql:read`) checked in the service layer | `services.py` |
 | SQL writes / exfiltration | AST allowlist -> read-only connection -> authorizer; timeout; row cap; table allowlist hides `employees_pii` | `app/sql/` |
 | Prompt injection via documents | Escaped `<untrusted_content>` wrappers, notice, flags in output, audit and metrics; agent system prompt treats results as data | `injection.py`, `client/agent.py` |
+| Injected model plants or deletes documents | No write tools; HTTP routes need `kb:write`, are audited and flag suspicious uploads | `document_routes.py` |
+| Dangerous uploads | Plain file names only, size, unpacked-size and passage limits, atomic replace, tenant from the token | `library.py`, `parsers.py` |
 | Abuse / runaway agents | Per-client token bucket; agent step limit; schema validation before execution | `ratelimit.py`, `middleware.py`, `agent.py` |
 | Secrets in logs | Redaction processor on all logs + audit events | `redaction.py` |
 | Insecure prod config | Settings validation refuses `none`/`hs256` when `MCPKS_ENV=prod` | `config.py` |
 
 ## Results
 
-Measured on a laptop (Windows 11, Python 3.13), last run before the initial commit:
+Measured on a laptop (Windows 11, Python 3.13):
 
 | Check | Result |
 |---|---|
-| `pytest -q` | **124 passed** (3-12 s across runs) |
+| `pytest -q` | **161 passed** (6-18 s across runs) |
 | `ruff check .` / `ruff format --check .` | clean |
-| `mypy app client evals tests` (`disallow_untyped_defs`, `warn_return_any`, ...) | no issues in 40 source files |
+| `mypy app client evals tests` (`disallow_untyped_defs`, `warn_return_any`, ...) | no issues in 47 source files |
 | `python -m evals.run_eval` (18 questions, FakeLLM) | tool selection 1.0 · citation 1.0 · retrieval hit@3 1.0 · MRR 1.0 · tenant isolation 1.0 · injection flagged 1.0 · SQL success 1.0 |
 
 Read the eval numbers for what they are: a small question set I wrote against my own sample
@@ -167,6 +197,23 @@ With the FakeLLM, tool-selection and citation scores test the plumbing, not mode
 retrieval, tenant isolation, injection flagging and SQL execution are real measurements of the
 server. `python -m evals.run_eval --llm claude` runs the same questions through Claude; I have
 not published numbers from that mode.
+
+### Search on reworded questions
+
+The questions above share words with the documents. `python -m evals.search_eval --compare` asks 20
+questions that mostly don't ("How many vacation days do I get?" for "paid annual leave"):
+
+| Embeddings | Reranker | Right passage first | In the top 3 | MRR@5 |
+|---|---|---|---|---|
+| hashing (default) | none | 20% | 40% | 0.33 |
+| hashing | local | 45% | 75% | 0.59 |
+| fastembed | none | 45% | 75% | 0.60 |
+| fastembed (compose) | local (compose) | 55% | 80% | 0.68 |
+
+So use real embeddings for real users: `pip install -e ".[embeddings]"`, then
+`MCPKS_EMBEDDING_PROVIDER=fastembed MCPKS_RERANKER=local`. The models are small, run on the CPU,
+need no key and send no text anywhere. The offline default exists for tests and CI. Voyage is
+supported but was not measured (it needs a key). Twenty questions show a direction, not a precise score.
 
 ## Project layout
 
@@ -178,7 +225,9 @@ app/
   container.py       Composition root (dependency injection)
   config.py          pydantic-settings, MCPKS_ prefix, prod safety rails
   domain.py ports.py Domain model, errors and ports (hexagonal architecture)
-  knowledge/         Markdown loader + chunker, embeddings, hybrid BM25 + vector index (RRF)
+  document_routes.py HTTP upload, list and delete (kb:write), outside MCP on purpose
+  docs_cli.py        mcpks-docs: the same from the command line
+  knowledge/         File parsers, chunker, folder sync, embeddings, reranker, hybrid index (RRF)
   sql/               SQL guard (sqlglot), read-only SQLite adapter, deterministic seed data
   security/          JWT verifier, token bucket, redaction, injection hygiene, audit sinks
 client/              Reference agent: manual Claude tool-use loop over MCP; Claude + fake LLMs
@@ -207,7 +256,9 @@ docs/                Architecture, ADRs, interview guide
 All settings are environment variables prefixed `MCPKS_` (see `app/config.py` and
 `.env.example`). Key ones: `MCPKS_ENV`, `MCPKS_AUTH_MODE` (`jwks`/`hs256`/`none`),
 `MCPKS_PUBLIC_URL`, `MCPKS_JWKS_URL`, `MCPKS_STDIO_TENANT`, `MCPKS_RATE_LIMIT_PER_MINUTE`,
-`MCPKS_SQL_MAX_ROWS`, `MCPKS_SQL_TIMEOUT_MS`, `MCPKS_SQL_ALLOWED_TABLES`, `MCPKS_OTEL_ENABLED`.
+`MCPKS_SQL_MAX_ROWS`, `MCPKS_SQL_TIMEOUT_MS`, `MCPKS_SQL_ALLOWED_TABLES`, `MCPKS_OTEL_ENABLED`, `MCPKS_KB_REFRESH_SECONDS`,
+`MCPKS_MAX_UPLOAD_MB`, `MCPKS_MAX_CHUNKS_PER_DOCUMENT`, `MCPKS_EMBEDDING_PROVIDER`, `MCPKS_RERANKER`,
+`MCPKS_EMBEDDING_CACHE` (keeps vectors on disk so a restart does not embed, or pay, again).
 
 ## Built with
 

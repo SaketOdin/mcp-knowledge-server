@@ -26,6 +26,8 @@ jobs:
         run: pytest -q
       - name: Eval quality gate (FakeLLM, no API key)
         run: python -m evals.run_eval --out eval-report.json
+      - name: Search on reworded questions (default settings)
+        run: python -m evals.search_eval --min-top3 0.35
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -51,4 +53,8 @@ jobs:
           docker run -d --name mcpks -p 8000:8000 ghcr.io/saketodin/mcp-knowledge-server:ci
           for i in $(seq 1 20); do curl -fsS localhost:8000/healthz && break; sleep 1; done
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8000/mcp -H 'content-type: application/json' -d '{}')" = "401"
+          TOKEN=$(docker exec mcpks mcpks-devtoken --tenant acme --scopes "kb:read kb:write")
+          echo "Zebra parking is free on Sundays." > parking.txt
+          curl -fsS -T parking.txt -H "Authorization: Bearer $TOKEN" localhost:8000/v1/documents/parking.txt
+          curl -fsS -H "Authorization: Bearer $TOKEN" localhost:8000/v1/documents | grep -q parking-txt
           docker logs mcpks
