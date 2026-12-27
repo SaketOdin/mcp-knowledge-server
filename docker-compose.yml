@@ -3,18 +3,28 @@
 #   TOKEN=$(docker compose exec mcp mcpks-devtoken --tenant acme)
 services:
   mcp:
-    build: .
+    build:
+      context: .
+      args: { EXTRAS: "otel,embeddings" }
     image: ghcr.io/saketodin/mcp-knowledge-server:dev
     environment:
       MCPKS_ENV: dev                      # dev so the HS256 dev verifier is allowed locally
       MCPKS_AUTH_MODE: ${MCPKS_AUTH_MODE:-hs256}
       MCPKS_PUBLIC_URL: http://localhost:8000/mcp
       MCPKS_JWKS_URL: ${MCPKS_JWKS_URL:-}
+      # Small models that run in this container; downloaded once into the cache volume.
+      MCPKS_EMBEDDING_PROVIDER: ${MCPKS_EMBEDDING_PROVIDER:-fastembed}
+      MCPKS_RERANKER: ${MCPKS_RERANKER:-local}
+      MCPKS_EMBEDDING_CACHE: /srv/cache/embeddings.db
+      FASTEMBED_CACHE_PATH: /srv/cache/models
       MCPKS_OTEL_ENABLED: "true"
       MCPKS_OTEL_ENDPOINT: http://jaeger:4317
     ports: ["8000:8000"]
     read_only: true
     tmpfs: ["/tmp"]
+    volumes:
+      - kb:/srv/data/kb            # the documents; starts with the samples
+      - cache:/srv/cache
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
 
@@ -26,3 +36,7 @@ services:
     image: prom/prometheus:v3.0.1
     volumes: ["./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
     ports: ["9090:9090"]
+
+volumes:
+  kb: {}
+  cache: {}

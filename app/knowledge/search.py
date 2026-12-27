@@ -13,9 +13,11 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
+import anyio
+
 from app.domain import Chunk, Document, SearchHit
 from app.knowledge.loader import chunk_document
-from app.ports import Embedder
+from app.ports import Embedder, Reranker
 
 _TOKEN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _STOP = frozenset(
@@ -85,6 +87,20 @@ def tokenize(text: str) -> list[str]:
     return out
 
 
+def _searchable(chunk: Chunk) -> str:
+    return f"{chunk.title}. {chunk.section}. {chunk.text}"
+
+
+@dataclass(frozen=True)
+class IndexedDocument:
+    """A document with everything the index needs, computed before it goes live."""
+
+    doc: Document
+    chunks: list[Chunk]
+    vectors: list[list[float]]
+    term_freqs: list[Counter[str]]
+
+
 @dataclass
 class _TenantIndex:
     chunks: list[Chunk] = field(default_factory=list)
@@ -98,6 +114,15 @@ class _TenantIndex:
     def avg_len(self) -> float:
         return (sum(self.lengths) / len(self.lengths)) if self.lengths else 1.0
 
+    def add(self, item: IndexedDocument) -> None:
+        self.docs[item.doc.doc_id] = item.doc
+        self.chunks.extend(item.chunks)
+        self.vectors.extend(item.vectors)
+        self.term_freqs.extend(item.term_freqs)
+        for tf in item.term_freqs:
+            self.lengths.append(sum(tf.values()))
+            self.doc_freq.update(tf.keys())
+
 
 class MemoryKnowledgeIndex:
     """Implements the ``KnowledgeIndex`` port. Each tenant has its own physically separate
@@ -106,30 +131,55 @@ class MemoryKnowledgeIndex:
     BM25_K1 = 1.5
     BM25_B = 0.75
 
-    def __init__(self, embedder: Embedder, rrf_k: int = 60, candidates: int = 30) -> None:
+    def __init__(
+        self,
+        embedder: Embedder,
+        rrf_k: int = 60,
+        candidates: int = 30,
+        reranker: Reranker | None = None,
+        rerank_candidates: int = 20,
+    ) -> None:
         self._embedder = embedder
         self._rrf_k = rrf_k
         self._candidates = candidates
+        self._reranker = reranker
+        self._rerank_candidates = rerank_candidates
         self._tenants: dict[str, _TenantIndex] = defaultdict(_TenantIndex)
 
     async def add_documents(self, docs: list[Document]) -> int:
         added = 0
         for doc in docs:
-            idx = self._tenants[doc.tenant]
-            idx.docs[doc.doc_id] = doc
-            chunks = chunk_document(doc)
-            # Title + section are indexed with the body so headings are searchable.
-            texts = [f"{c.title}. {c.section}. {c.text}" for c in chunks]
-            vectors = await self._embedder.embed_documents(texts)
-            for chunk, text, vec in zip(chunks, texts, vectors, strict=True):
-                tf = Counter(tokenize(text))
-                idx.chunks.append(chunk)
-                idx.vectors.append(vec)
-                idx.term_freqs.append(tf)
-                idx.lengths.append(sum(tf.values()))
-                idx.doc_freq.update(tf.keys())
-                added += 1
+            item = await self.prepare(doc)
+            self._tenants[doc.tenant].add(item)
+            added += len(item.chunks)
         return added
+
+    async def prepare(self, doc: Document, max_chunks: int | None = None) -> IndexedDocument:
+        """The slow part (chunking, embedding). The live index is not touched."""
+
+        def split() -> tuple[list[Chunk], list[str], list[Counter[str]]]:
+            chunks = chunk_document(doc)
+            if max_chunks and len(chunks) > max_chunks:
+                raise ValueError(f"the document has {len(chunks)} passages; the limit is {max_chunks}")
+            # Title + section are indexed with the body so headings are searchable.
+            texts = [_searchable(c) for c in chunks]
+            return chunks, texts, [Counter(tokenize(t)) for t in texts]
+
+        chunks, texts, term_freqs = await anyio.to_thread.run_sync(split)
+        try:
+            vectors = await self._embedder.embed_documents(texts)
+        except ValueError as exc:  # e.g. a model that can't be downloaded: not the document's fault
+            raise RuntimeError(f"embedding failed: {exc}") from exc
+        if len(vectors) != len(chunks):
+            raise RuntimeError("the embedding service returned the wrong number of vectors")
+        return IndexedDocument(doc, chunks, vectors, term_freqs)
+
+    def replace(self, tenant: str, items: list[IndexedDocument]) -> None:
+        """Swap a tenant's whole index in one step; searches in progress keep the old one."""
+        idx = _TenantIndex()
+        for item in items:
+            idx.add(item)
+        self._tenants[tenant] = idx
 
     def get(self, tenant: str, doc_id: str) -> Document | None:
         idx = self._tenants.get(tenant)
@@ -177,7 +227,12 @@ class MemoryKnowledgeIndex:
         for ranks in (kw_rank, vec_rank):
             for i, r in ranks.items():
                 fused[i] += 1.0 / (self._rrf_k + r)
-        ordered = sorted(fused.items(), key=lambda x: x[1], reverse=True)[:k]
+        ordered = sorted(fused.items(), key=lambda x: x[1], reverse=True)
+        if self._reranker and ordered:
+            pool = [i for i, _ in ordered[: max(k, self._rerank_candidates)]]
+            scores = await self._reranker.score(query, [_searchable(idx.chunks[i]) for i in pool])
+            ordered = sorted(zip(pool, scores, strict=True), key=lambda x: x[1], reverse=True)
+        ordered = ordered[:k]
         return [
             SearchHit(
                 chunk=idx.chunks[i],

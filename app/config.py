@@ -20,12 +20,18 @@ class Settings(BaseSettings):
 
     env: Literal["dev", "test", "prod"] = "dev"
     service_name: str = "mcp-knowledge-server"
-    version: str = "0.1.0"
+    version: str = "0.2.0"
 
     # --- Data
     data_dir: Path = Path("data")
     # Tenants this deployment serves. A token whose tenant is not listed is rejected.
     tenants: str = "acme,globex"
+    # How often to look for new, changed and deleted files. 0 = only at startup.
+    kb_refresh_seconds: float = Field(default=30, ge=0)
+    max_upload_mb: int = Field(default=25, ge=1)
+    max_chunks_per_document: int = Field(default=2000, ge=1)
+    # get_document returns at most this much at a time, so one book can't fill the model's context.
+    document_max_chars: int = Field(default=40_000, ge=1000)
 
     # --- HTTP transport
     host: str = "127.0.0.1"
@@ -64,7 +70,13 @@ class Settings(BaseSettings):
     # --- Search
     search_default_k: int = 5
     search_max_k: int = 20
-    embedding_provider: Literal["hashing", "voyage"] = "hashing"
+    # fastembed and local run on your CPU and need the `embeddings` extra.
+    embedding_provider: Literal["hashing", "fastembed", "voyage"] = "hashing"
+    embedding_model: str = "BAAI/bge-small-en-v1.5"  # fastembed only
+    embedding_cache: Path | None = None  # SQLite file; saves embedding again after a restart
+    reranker: Literal["none", "local"] = "none"
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    rerank_candidates: int = Field(default=20, ge=1, le=30)
     embedding_dim: int = 512
     voyage_api_key: SecretStr | None = None
     voyage_model: str = "voyage-3.5"

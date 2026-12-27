@@ -1,0 +1,20 @@
+{"question": "How many vacation days do I get?", "doc": "onboarding-guide", "contains": "25 days"}
+{"question": "I left my work computer on the train, what now?", "doc": "security-policy", "contains": "Lost or stolen"}
+{"question": "Can I buy wine on the company card?", "doc": "expense-policy", "contains": "Alcohol"}
+{"question": "Can I fly business class?", "doc": "expense-policy", "contains": "economy class"}
+{"question": "Who has to sign off on a big purchase?", "doc": "expense-policy", "contains": "director"}
+{"question": "How long should my login secret be?", "doc": "security-policy", "contains": "14 characters"}
+{"question": "Someone sent me a suspicious email", "doc": "security-policy", "contains": "phishing"}
+{"question": "When does the screen turn off by itself?", "doc": "security-policy", "contains": "5 minutes of inactivity"}
+{"question": "Do we check that restoring the database works?", "doc": "data-retention-policy", "contains": "restore drill"}
+{"question": "What happens to a client's files after they leave us?", "doc": "data-retention-policy", "contains": "termination"}
+{"question": "Can an admin tamper with the audit trail?", "doc": "data-retention-policy", "contains": "write-once"}
+{"question": "Someone wants their personal data erased, how fast must we act?", "doc": "data-retention-policy", "contains": "GDPR"}
+{"question": "Nobody can check out, how urgent is it?", "doc": "incident-runbook", "contains": "SEV1 means"}
+{"question": "The TLS cert was renewed and now cards are declined", "doc": "incident-runbook", "contains": "PAY-5021 means"}
+{"question": "Do we write up what went wrong after an outage?", "doc": "incident-runbook", "contains": "blameless"}
+{"question": "Who shows me around when I join?", "doc": "onboarding-guide", "contains": "buddy"}
+{"question": "Deadline for signing up for medical cover", "doc": "onboarding-guide", "contains": "health insurance"}
+{"question": "How do partners know a callback really came from us?", "doc": "partner-integration-notes", "contains": "HMAC"}
+{"question": "Can a partner try things out before going live?", "doc": "partner-integration-notes", "contains": "sandbox tenant"}
+{"question": "How often do we look at who can get into production?", "doc": "security-policy", "contains": "every quarter"}

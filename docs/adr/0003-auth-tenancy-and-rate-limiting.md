@@ -14,6 +14,8 @@ several tenants from one deployment and must bound cost per client.
    token for another internal API cannot be replayed here.
 3. **Tenant from a token claim** (`tenant`, configurable). Tools have no tenant parameter.
 4. **Scopes per capability**: `kb:read` (required at the transport) and `sql:read` (checked per tool).
+   `kb:write` guards the HTTP document routes. It is not advertised in the resource metadata,
+   because MCP clients request the scopes they find there.
 5. **stdio = local trust.** No token; one identity from configuration, as the spec suggests.
 6. **Rate limiting**: in-process token bucket keyed by `tenant:client_id`, behind a
    `RateLimiter` port.

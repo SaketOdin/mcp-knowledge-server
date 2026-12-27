@@ -19,6 +19,7 @@ from app.sql.guard import SqlGuard
 
 SCOPE_KB = "kb:read"
 SCOPE_SQL = "sql:read"
+SCOPE_KB_WRITE = "kb:write"  # HTTP document routes only; no tool can change documents
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -52,6 +53,7 @@ class KnowledgeService:
         max_query_chars: int = 500,
         default_k: int = 5,
         max_k: int = 20,
+        document_max_chars: int = 40_000,
         sql_max_rows: int = 200,
         sql_timeout_ms: int = 2000,
     ) -> None:
@@ -61,6 +63,7 @@ class KnowledgeService:
         self._max_query_chars = max_query_chars
         self._default_k = default_k
         self._max_k = max_k
+        self._document_max_chars = document_max_chars
         self._sql_max_rows = sql_max_rows
         self._sql_timeout_ms = sql_timeout_ms
 
@@ -112,17 +115,29 @@ class KnowledgeService:
             )
         return ToolOutput(text=text, data={"query": query, "results": results})
 
-    async def get_document(self, principal: Principal, doc_id: str) -> ToolOutput:
+    async def get_document(self, principal: Principal, doc_id: str, offset: int = 0) -> ToolOutput:
         require_scope(principal, SCOPE_KB)
         doc = self.read_document(principal, doc_id)
-        block, suspected = wrap_untrusted(doc.text, doc_id=doc.doc_id, title=doc.title, uri=doc.uri)
+        if offset < 0 or (offset and offset >= len(doc.text)):
+            raise InvalidInput(f"offset must be between 0 and {len(doc.text) - 1}")
+        end = offset + self._document_max_chars
+        text = doc.text[offset:end]
+        next_offset = end if end < len(doc.text) else None
+        block, suspected = wrap_untrusted(text, doc_id=doc.doc_id, title=doc.title, uri=doc.uri)
+        more = ""
+        if next_offset is not None:
+            more = (
+                f"\n\nCharacters {offset}-{end} of {len(doc.text)}. "
+                f"Call get_document again with offset={next_offset} for the next part."
+            )
         return ToolOutput(
-            text=f"{UNTRUSTED_NOTICE}\n\n{block}",
+            text=f"{UNTRUSTED_NOTICE}\n\n{block}{more}",
             data={
                 "doc_id": doc.doc_id,
                 "title": doc.title,
                 "uri": doc.uri,
-                "text": doc.text,
+                "text": text,
+                "next_offset": next_offset,
                 "injection_suspected": suspected,
             },
         )

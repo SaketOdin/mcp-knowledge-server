@@ -45,6 +45,12 @@ class RateLimited(DomainError):
     code = "rate_limited"
 
 
+class Unavailable(DomainError):
+    """A dependency failed; trying again later can work."""
+
+    code = "unavailable"
+
+
 # --- Identity -----------------------------------------------------------------------------
 
 
@@ -76,6 +82,7 @@ class Document:
     title: str
     text: str
     path: str = ""
+    warning: str | None = None  # e.g. scanned pages that contain no text
 
     @property
     def uri(self) -> str:

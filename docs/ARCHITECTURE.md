@@ -44,7 +44,7 @@ flowchart TB
       A2[SqliteBackend]
       A3[TokenBucketLimiter]
       A4[JsonLinesAuditSink / MemoryAuditSink]
-      A5[HashingEmbedder / VoyageEmbedder]
+      A5[Hashing / Fast / VoyageEmbedder]
     end
     STDIO --> MW
     HTTP --> MW
@@ -159,9 +159,23 @@ subject, transport, method, target, redacted + size-capped arguments, outcome, l
 document ids exposed and row counts. All logs and audit events pass through the redaction
 processor. Logs and audit go to stderr (or a file): stdout belongs to the stdio protocol.
 
-## 5. Retrieval
+## 5. Documents and retrieval
 
-Markdown is split on headings (long sections on paragraph boundaries), so each chunk has a
+`data/kb/<tenant>/` is the source of truth. `DocumentLibrary` compares file times and sizes with
+what is indexed, re-reads only what changed, and swaps the tenant's index in one step. It runs at
+start, every `MCPKS_KB_REFRESH_SECONDS`, and before each upload or delete. An upload is parsed and
+embedded first, then written to a temporary file and renamed. Replicas share the folder, not a
+queue or database: simple, at the price of a short delay before other replicas see a change.
+
+| What goes wrong | What happens |
+|---|---|
+| Damaged or half-copied file | The last good version keeps answering; the list reports the file |
+| Embedding service down | Upload returns 503 and changes nothing; the folder scan retries |
+| Volume not mounted | The index stays; it is not treated as "everything deleted" |
+| Two files with the same id | The first is used, the other is reported; delete removes both |
+
+A PDF page, sheet or slide becomes a heading, so every file type is chunked like markdown. Text is
+split on headings (long sections between paragraphs, then lines, sentences, words), so each chunk has a
 section anchor and a citable URI `kb://docs/<id>#<anchor>`. Search runs BM25 (exact terms,
 codes like `PAY-5021`, light plural folding) and cosine similarity over embeddings, fused with
 Reciprocal Rank Fusion (`sum 1/(k + rank)`, k=60) so the two score scales never need
@@ -172,7 +186,7 @@ CI is reproducible); `VoyageEmbedder` is the production option behind the same p
 
 * **Stateless HTTP** (`stateless_http=True`, JSON responses): no MCP session affinity; HPA scales
   on CPU; PDB keeps 2 replicas during node drains.
-* **Per-replica state**: the index (rebuilt from `data/kb` at start - seconds for this corpus) and
+* **Per-replica state**: the index (built from the shared `data/kb` folder, kept up to date by scanning) and
   the rate-limit buckets. With N replicas the effective limit is up to N x the configured rate;
   ADR 0003 covers when to move buckets to Redis.
 * **Image**: multi-stage, non-root, read-only root filesystem, sample DBs baked at build time.
@@ -196,7 +210,11 @@ CI is reproducible); `VoyageEmbedder` is the production option behind the same p
 
 ## 8. Known limitations
 
-* The index is in memory and rebuilt at start; fine for thousands of documents, not millions.
+* The index is in memory in every replica; fine for thousands of passages per tenant, not millions.
+* A replaced document's old version is not kept. Keep the folder in git or on versioned storage if
+  you need history.
+* No OCR: scanned pages have no text. The upload names the pages that were skipped.
+* After a restart, a file that is damaged on disk is missing until it is fixed (and reported).
 * Rate limits are per replica (see ADR 0003).
 * SQLite only; a Postgres adapter would use a read-only role, `default_transaction_read_only`,
   `statement_timeout` and row-level security instead of the SQLite authorizer.

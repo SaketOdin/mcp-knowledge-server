@@ -14,5 +14,7 @@ htmlcov/
 data/sql/
 *.db
 *.tmp
+data/cache/
+.upload-*
 audit*.log
 eval-report.json

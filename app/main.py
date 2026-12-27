@@ -8,7 +8,7 @@ import anyio
 import structlog
 
 from app.config import Settings
-from app.container import build_container
+from app.container import Container, build_container
 from app.observability import configure_logging, configure_tracing
 from app.server import build_mcp_server
 
@@ -26,7 +26,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 async def serve(settings: Settings, transport: str) -> None:
     container = build_container(settings, "http" if transport == "http" else "stdio")
     await container.start()
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(container.watch)
+        await _serve(container, transport)
+        tasks.cancel_scope.cancel()
 
+
+async def _serve(container: Container, transport: str) -> None:
+    settings = container.settings
     if transport == "stdio":
         server = build_mcp_server(container, http_auth=False)
         log.info("serving", transport="stdio", tenant=settings.stdio_tenant)

@@ -26,6 +26,9 @@ TOOL_LATENCY = Histogram(
     buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5),
 )
 RESOURCE_READS = Counter("mcpks_resource_reads_total", "MCP resource reads", ["outcome"])
+DOCUMENT_REQUESTS = Counter(
+    "mcpks_document_requests_total", "Requests to the document routes", ["action", "outcome"]
+)
 RATE_LIMITED = Counter("mcpks_rate_limited_total", "Requests rejected by the rate limiter", ["method"])
 SQL_REJECTED = Counter("mcpks_sql_rejected_total", "Statements refused by the SQL guard or database")
 

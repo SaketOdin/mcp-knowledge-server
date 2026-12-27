@@ -1,5 +1,6 @@
-# Kubernetes manifests. The server is stateless (stateless Streamable HTTP, per-tenant SQLite
-# baked read-only into the image), so any replica can serve any request: no sticky sessions.
+# Kubernetes manifests. Any replica can serve any request (stateless Streamable HTTP), so there
+# are no sticky sessions. The documents live on one volume that all replicas share; an upload is
+# searchable at once on the replica that took it and within MCPKS_KB_REFRESH_SECONDS on the rest.
 apiVersion: v1
 kind: Namespace
 metadata: { name: mcp }
@@ -14,10 +15,19 @@ data:
   MCPKS_JWT_ISSUER: https://login.example.com/
   MCPKS_JWKS_URL: https://login.example.com/.well-known/jwks.json
   MCPKS_TENANTS: acme,globex
+  MCPKS_KB_REFRESH_SECONDS: "15"
   MCPKS_RATE_LIMIT_PER_MINUTE: "60"
   MCPKS_LOG_JSON: "true"
   MCPKS_OTEL_ENABLED: "true"
   MCPKS_OTEL_ENDPOINT: http://otel-collector.observability:4317
+---
+# Starts empty: upload documents through the API, or fill <tenant>/ folders from a sync job.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: mcpks-kb, namespace: mcp }
+spec:
+  accessModes: [ReadWriteMany]   # needs a shared filesystem class, e.g. EFS, Filestore, Azure Files
+  resources: { requests: { storage: 10Gi } }
 ---
 # No secrets are needed in jwks mode (public keys come from the IdP). Anything sensitive
 # (e.g. MCPKS_VOYAGE_API_KEY) belongs in a Secret synced from a secrets manager.
@@ -33,7 +43,7 @@ spec:
       annotations: { prometheus.io/scrape: "true", prometheus.io/port: "8000" }
     spec:
       automountServiceAccountToken: false
-      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: server
           image: ghcr.io/saketodin/mcp-knowledge-server:latest
@@ -44,13 +54,17 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
-          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: kb, mountPath: /srv/data/kb }
           resources:
             requests: { cpu: 100m, memory: 192Mi }
             limits: { cpu: "1", memory: 512Mi }
           readinessProbe: { httpGet: { path: /readyz, port: 8000 }, periodSeconds: 5 }
           livenessProbe: { httpGet: { path: /healthz, port: 8000 }, periodSeconds: 10 }
-      volumes: [{ name: tmp, emptyDir: {} }]
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - { name: kb, persistentVolumeClaim: { claimName: mcpks-kb } }
 ---
 apiVersion: v1
 kind: Service

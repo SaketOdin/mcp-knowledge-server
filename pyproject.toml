@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mcp-knowledge-server"
-version = "0.1.0"
+version = "0.2.0"
 description = "Security-first Model Context Protocol server exposing a company knowledge base and a read-only SQL analytics database to AI clients."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -22,6 +22,10 @@ dependencies = [
     "uvicorn>=0.32",
     "starlette>=0.48",
     "httpx2>=2.10",
+    "pypdf>=5.1",
+    "python-docx>=1.1",
+    "openpyxl>=3.1",
+    "python-pptx>=1.0",
 ]
 
 [project.optional-dependencies]
@@ -29,16 +33,19 @@ otel = [
     "opentelemetry-sdk>=1.28",
     "opentelemetry-exporter-otlp>=1.28",
 ]
+embeddings = ["fastembed>=0.7"]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "ruff>=0.8",
     "mypy>=1.13",
+    "types-openpyxl>=3.1",
 ]
 
 [project.scripts]
 mcp-knowledge-server = "app.main:main"
 mcpks-devtoken = "app.devtoken:main"
+mcpks-docs = "app.docs_cli:main"
 mcpks-agent = "client.__main__:main"
 
 [tool.hatch.build.targets.wheel]
